@@ -2424,24 +2424,23 @@ const MIN_UPLOAD_BYTES = 2000; // skip nearly-empty blobs
 //   - Name mode stays stricter than a short command, so hum does not pick
 //     a student.
 const VAD_SPEECH_THRESHOLD_CMD = 8;
-const VAD_SPEECH_THRESHOLD_NAME = 14;
-const VAD_SPEECH_THRESHOLD_GRADE = 12;
-const VAD_GRADE_START_FRAMES = 3; // ~120ms of continuous sound before it counts
+const VAD_SPEECH_THRESHOLD_NAME = 10;
+const VAD_SPEECH_THRESHOLD_GRADE = 9;
+const VAD_GRADE_START_FRAMES = 2; // ~80ms — lock on as soon as a word starts
 // Silence-after-speech timeout. Kept low in grade-entry mode where the
 // teacher is saying a single two-digit number so the recorder cuts almost
 // as soon as the number is finished. Longer in table mode because a full
 // Filipino name can have a natural pause between first and last name.
 // 500ms still keeps "eighty five" in one utterance while shaving ~150ms
 // off the perceived response time per grade.
-const VAD_SILENCE_MS_GRADE = 500;
-const VAD_SILENCE_MS_CMD = 220; // next / save / edit — cut as soon as the word ends
-const VAD_SILENCE_MS_NAME = 650;
-const VAD_MIN_SPEECH_MS_CMD = 90; // short command when no grade is being entered
-const VAD_MIN_SPEECH_MS_NAME = 320; // full-name utterance in table mode
-const VAD_MIN_SPEECH_MS_GRADE = 220; // long enough to skip pops, short enough for "next"
-// A spoken grade is a short word or two. A song or sound effect keeps going,
-// so anything longer than this is ignored and is not saved as a mark.
-const VAD_MAX_GRADE_SPEECH_MS = 1800;
+const VAD_SILENCE_MS_GRADE = 380;
+const VAD_SILENCE_MS_CMD = 200;
+const VAD_SILENCE_MS_NAME = 420;
+const VAD_MIN_SPEECH_MS_CMD = 90;
+const VAD_MIN_SPEECH_MS_NAME = 200;
+const VAD_MIN_SPEECH_MS_GRADE = 180;
+// Only a long, unbroken sound (a song) is ignored. A name or a grade is shorter.
+const VAD_MAX_GRADE_SPEECH_MS = 3500;
 const VAD_MAX_UTTERANCE_MS = 5000; // hard cap per utterance
 const VAD_MAX_IDLE_MS = 4000; // recycle recorder every N ms if no speech
 const VAD_TICK_MS = 40;
@@ -2471,7 +2470,7 @@ const currentSilenceMs = () => {
 
 const currentSpeechThreshold = () => {
     if (isGradeListenMode()) {
-        return Math.max(VAD_SPEECH_THRESHOLD_GRADE, vadNoiseFloor + 8);
+        return Math.max(VAD_SPEECH_THRESHOLD_GRADE, vadNoiseFloor + 5);
     }
     return isNameListenMode() ? VAD_SPEECH_THRESHOLD_NAME : VAD_SPEECH_THRESHOLD_CMD;
 };
@@ -2600,7 +2599,7 @@ const buildTranscriptionPrompt = () => {
     // Two very different prompts: numeric grade mode vs. student-name mode.
     if (showGradeModal.value || focusedGradeRow.value) {
         // Words only — a list of digits makes silence come back as "85".
-        return "One short spoken grade, such as eighty five, or one command: next, back, save, cancel. Music, singing, and noise are blank.";
+        return "A spoken grade or a student name. Commands: next, back, save, cancel.";
     }
 
     const baseNames =
@@ -2844,20 +2843,14 @@ const startGroqStream = async () => {
                 ? VAD_MIN_SPEECH_MS_GRADE
                 : currentMinSpeechMs();
             if (!hadSpeech || speechDuration < minSpeech) return;
-            // A song or sound effect keeps going. A real grade is one short
-            // phrase, so a long clip is never saved as a mark.
-            if (
-                dropClip ||
-                (myGradeListen && speechDuration > VAD_MAX_GRADE_SPEECH_MS)
-            ) {
+            // A song keeps going without a pause. A name or a grade does not.
+            if (dropClip || speechDuration > VAD_MAX_GRADE_SPEECH_MS) {
                 return;
             }
-            // A short bump that only just clears the line is noise, not a
-            // grade. A real number is either longer or clearly louder.
             if (
                 myGradeListen &&
-                speechDuration < 360 &&
-                heardPeak < Math.max(20, vadNoiseFloor + 14)
+                speechDuration < 240 &&
+                heardPeak < Math.max(16, vadNoiseFloor + 10)
             ) {
                 return;
             }
@@ -2872,10 +2865,11 @@ const startGroqStream = async () => {
             // frozen.
             if (
                 myMode === "table" &&
-                focusedGradeRow.value &&
                 !voiceTableSaving.value
             ) {
-                tableVoiceStatus.value = "Heard you — transcribing...";
+                tableVoiceStatus.value = focusedGradeRow.value
+                    ? "Heard you — transcribing..."
+                    : "Heard the name — finding the student...";
             }
 
             const text = await uploadAudioChunk(blob, myMode);
@@ -2904,11 +2898,6 @@ const startGroqStream = async () => {
             }
             const clean = stripPunctuation(text);
             if (!clean || GROQ_NOISE_TRANSCRIPTS.has(clean)) return;
-            // A long clip that comes back as only digits is a song or a
-            // sound, not a teacher saying a mark.
-            if (myGradeListen && speechDuration > 1100 && /^\d{1,3}$/.test(clean)) {
-                return;
-            }
             // A known garbage phrase is never a grade, even when a digit
             // is glued onto it ("thanks for watching 85").
             if (GROQ_NOISE_SUBSTRINGS.some((sub) => clean.includes(sub))) {
@@ -3015,7 +3004,10 @@ const startGroqStream = async () => {
             const elapsed = now - recordingStartedAt;
             const silenceDur = lastSpeechAt ? now - lastSpeechAt : elapsed;
 
-            const silenceCutoff = currentSilenceMs();
+            const silenceCutoff =
+                speechDetected && firstSpeechAt && now - firstSpeechAt > 700
+                    ? Math.max(currentSilenceMs(), isGradeListenMode() ? 420 : VAD_SILENCE_MS_NAME)
+                    : currentSilenceMs();
             if (
                 speechDetected &&
                 silenceDur >= silenceCutoff &&
@@ -3414,7 +3406,7 @@ const processGroqModalTranscript = (text) => {
                     if (pendingTens === grade) {
                         applyGradeToCurrentTerm(grade);
                     }
-                }, 900);
+                }, 450);
                 clearTranscriptSoon();
                 return;
             }
@@ -3973,7 +3965,7 @@ const processTableVoiceCommand = (transcript, isFinal) => {
                     if (pendingTens === grade) {
                         saveVoiceTableGrade(focusedGradeRow.value, grade);
                     }
-                }, 900);
+                }, 450);
                 return true;
             }
             saveVoiceTableGrade(focusedGradeRow.value, grade);
@@ -4387,11 +4379,9 @@ const findStudentByVoice = (transcript) => {
         }
     }
 
-    // Acceptance threshold: 80 for real matches. Prevents Whisper's
-    // hallucinated 1-word transcripts on silence from fuzzy-matching a
-    // real student (that was scoring in the 72-79 range and randomly
-    // selecting students when the mic was idle).
-    if (bestScore >= 80) {
+    // 76 keeps a clearly spoken first or last name. Idle noise was matching
+    // below that and jumping to the wrong student.
+    if (bestScore >= 76) {
         return bestMatch;
     }
 

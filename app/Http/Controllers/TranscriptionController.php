@@ -38,12 +38,11 @@ class TranscriptionController extends Controller
 
         $file = $request->file('audio');
         $mode = $request->input('mode');
-        // Short utterances (a single grade digit) use the turbo model — it
-        // returns numbers in ~200–400 ms compared with 1–2 s on large-v3.
-        // Longer utterances (student names) stay on the more accurate model.
+        // Voice grading sends both names and grades. Turbo returns either in
+        // a few hundred milliseconds. The slower model is only for other callers.
         $defaultModel = config('services.groq.transcription_model', 'whisper-large-v3-turbo');
         $gradeModel = config('services.groq.transcription_grade_model', $defaultModel);
-        $model = $mode === 'grade' ? $gradeModel : $defaultModel;
+        $model = in_array($mode, ['grade', 'name'], true) ? $gradeModel : $defaultModel;
         $baseUrl = rtrim((string) config('services.groq.base_url', 'https://api.groq.com/openai/v1'), '/');
 
         try {
