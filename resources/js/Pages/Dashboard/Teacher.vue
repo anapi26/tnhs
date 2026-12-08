@@ -905,9 +905,13 @@
                             </div>
                             <div class="listening-copy">
                                 <strong>The system is listening</strong>
-                                <span class="table-voice-text">{{
-                                    tableVoiceStatus
-                                }}</span>
+                                <span
+                                    class="table-voice-text"
+                                    :class="{
+                                        'grade-range-alert': gradeRangeWarning,
+                                    }"
+                                    role="alert"
+                                >{{ tableVoiceStatus }}</span>
                             </div>
                         </div>
                         <div
@@ -922,6 +926,7 @@
                                 >2. Wait for confirmation</span
                             >
                             <span class="command-tag">3. Say the grade</span>
+                            <span class="command-tag">Grades must be 60–100</span>
                             <span class="command-tag"
                                 >Only names &amp; grades are accepted</span
                             >
@@ -1257,6 +1262,8 @@
                                         placeholder="—"
                                         class="grade-term-input"
                                         :disabled="selectedTermNumber !== 1"
+                                        @input="onTermGradeInput('term_1', $event)"
+                                        @blur="onTermGradeBlur('term_1', $event)"
                                     />
                                     <span
                                         v-if="gradeForm.term_1"
@@ -1289,6 +1296,8 @@
                                         placeholder="—"
                                         class="grade-term-input"
                                         :disabled="selectedTermNumber !== 2"
+                                        @input="onTermGradeInput('term_2', $event)"
+                                        @blur="onTermGradeBlur('term_2', $event)"
                                     />
                                     <span
                                         v-if="gradeForm.term_2"
@@ -1321,6 +1330,8 @@
                                         placeholder="—"
                                         class="grade-term-input"
                                         :disabled="selectedTermNumber !== 3"
+                                        @input="onTermGradeInput('term_3', $event)"
+                                        @blur="onTermGradeBlur('term_3', $event)"
                                     />
                                     <span
                                         v-if="gradeForm.term_3"
@@ -1334,6 +1345,13 @@
                                     </span>
                                 </div>
                             </div>
+                            <p
+                                v-if="gradeRangeWarning"
+                                class="grade-range-warning"
+                                role="alert"
+                            >
+                                {{ gradeRangeWarning }}
+                            </p>
                             <p class="grade-once-inline">
                                 Saving once updates both SF9 and SP-10 for this
                                 learner.
@@ -2056,6 +2074,7 @@ const openGradeModal = (grade) => {
         term_2: grade.term_2,
         term_3: grade.term_3,
     };
+    gradeRangeWarning.value = "";
     showGradeModal.value = true;
 
     // Manual entry only. Pause table listening while the teacher types.
@@ -2074,6 +2093,7 @@ const closeGradeModal = () => {
     showGradeModal.value = false;
     selectedGrade.value = null;
     gradeForm.value = { term_1: null, term_2: null, term_3: null };
+    gradeRangeWarning.value = "";
 
     // Flip back to table before restarting so any late modal transcripts
     // get dropped as cross-mode.
@@ -3166,7 +3186,96 @@ const clearPendingTens = () => {
     }
 };
 
+const GRADE_MIN = 60;
+const GRADE_MAX = 100;
+
+const isAllowedGrade = (grade) => {
+    const n = Number(grade);
+    return Number.isFinite(n) && n >= GRADE_MIN && n <= GRADE_MAX;
+};
+
+const gradeRangeWarning = ref("");
+
+const gradeOutOfRangeMessage = (grade) => {
+    const n = Number(grade);
+    const shown = Number.isFinite(n) ? String(n) : String(grade);
+    return `${shown} is outside the 60 to 100 limit. Enter a grade from 60 to 100.`;
+};
+
+const gradeSaveErrorMessage = (errors, fallback) => {
+    const bag = errors && typeof errors === "object" ? errors : {};
+    const raw =
+        bag.term_1 || bag.term_2 || bag.term_3 || bag.final_grade || fallback;
+    if (Array.isArray(raw)) return raw[0] || fallback;
+    return raw ? String(raw) : fallback;
+};
+
+const warnGradeOutOfRange = (grade, surface = "modal") => {
+    clearPendingTens();
+    const message = gradeOutOfRangeMessage(grade);
+    gradeRangeWarning.value = message;
+    toast.warning(message);
+    if (surface === "table") {
+        tableVoiceStatus.value = message;
+        return;
+    }
+    voiceStatus.value = message;
+    if (statusTimeout) clearTimeout(statusTimeout);
+    statusTimeout = setTimeout(() => {
+        if (voiceStatus.value === message) {
+            voiceStatus.value = `Listening — Term ${currentVoiceQuarter.value}`;
+        }
+    }, 2800);
+};
+
+// Reject as soon as the typed value cannot land inside 60–100.
+// "10" can still become 100, so values of 10 or below wait until blur.
+const typedGradeOutOfRange = (raw) => {
+    const text = String(raw ?? "").trim();
+    if (text === "" || text === "-" || text === "." || text === "-.") return null;
+    if (text.endsWith(".")) return null;
+    const n = Number(text);
+    if (!Number.isFinite(n) || isAllowedGrade(n)) return null;
+    if (n > GRADE_MAX) return n;
+    if (text.includes(".")) return n;
+    const digits = text.replace(/\D/g, "");
+    if (digits.length >= 3 || n > 10) return n;
+    return null;
+};
+
+const clearRejectedTerm = (field, event) => {
+    gradeForm.value[field] = null;
+    if (event?.target) event.target.value = "";
+};
+
+const onTermGradeInput = (field, event) => {
+    const text = String(event.target.value ?? "").trim();
+    const n = Number(text);
+    if (text && !text.endsWith(".") && isAllowedGrade(n)) {
+        gradeRangeWarning.value = "";
+        return;
+    }
+    const rejected = typedGradeOutOfRange(text);
+    if (rejected === null) return;
+    warnGradeOutOfRange(rejected, "modal");
+    clearRejectedTerm(field, event);
+};
+
+const onTermGradeBlur = (field, event) => {
+    const text = String(event.target.value ?? "").trim();
+    if (!text) return;
+    const n = Number(text);
+    if (!Number.isFinite(n) || isAllowedGrade(n)) return;
+    warnGradeOutOfRange(n, "modal");
+    clearRejectedTerm(field, event);
+};
+
 const applyGradeToCurrentTerm = (grade) => {
+    if (!isAllowedGrade(grade)) {
+        warnGradeOutOfRange(grade, "modal");
+        return;
+    }
+    gradeRangeWarning.value = "";
     clearPendingTens();
     const term = currentVoiceQuarter.value;
     gradeForm.value[`term_${term}`] = grade;
@@ -3239,17 +3348,31 @@ const isCleanGradeUtterance = (rawText) => {
         ...Object.keys(WORD_ONES),
         ...Object.keys(WORD_TENS),
         ...Object.keys(WORD_TEENS),
+        "twenty",
+        "thirty",
+        "forty",
+        "fifty",
         "hundred",
         "and",
     ]);
     return tokens.every((t) => allowed.has(t) || /^\d{1,3}$/.test(t));
 };
 
-// Best-effort extraction of a grade (60-100) from a messy Whisper transcript.
+// Best-effort extraction of a grade from a messy Whisper transcript.
 // Handles cases like "the b-8", "eighty five", "the 85 point", "it's 90",
 // "one hundred", "80.", "e.g. 88", etc.
-const extractGrade = (rawText) => {
+// Pass { raw: true } to also return numbers outside 60–100 so the caller
+// can warn instead of dropping them.
+const extractGrade = (rawText, { raw = false } = {}) => {
     if (!rawText) return null;
+
+    const accept = (n) => {
+        if (n === null || n === undefined) return null;
+        const value = Number(n);
+        if (!Number.isFinite(value)) return null;
+        if (raw || isAllowedGrade(value)) return value;
+        return null;
+    };
 
     // Normalize: lowercase, drop punctuation, collapse whitespace.
     let text = rawText
@@ -3284,20 +3407,20 @@ const extractGrade = (rawText) => {
     if (tokens.length === 0) return null;
     text = tokens.join(" ");
 
-    // 1) Direct digit sequences in valid range (prefer first match)
+    // 1) Direct digit sequences (prefer the first grade-like match)
     const digitMatches = text.match(/\d{2,3}/g);
     if (digitMatches) {
         for (const m of digitMatches) {
-            const n = parseInt(m, 10);
-            if (n >= 60 && n <= 100) return n;
+            const accepted = accept(parseInt(m, 10));
+            if (accepted !== null) return accepted;
         }
     }
 
     // 2) Two isolated digits ("8 5" / "8  5") → 85
     const singleDigits = text.match(/\b\d\b/g);
     if (singleDigits && singleDigits.length >= 2) {
-        const n = parseInt(singleDigits[0] + singleDigits[1], 10);
-        if (n >= 60 && n <= 100) return n;
+        const accepted = accept(parseInt(singleDigits[0] + singleDigits[1], 10));
+        if (accepted !== null) return accepted;
     }
 
     // 3) Spoken tens + ones in the same utterance ("eighty five")
@@ -3307,25 +3430,27 @@ const extractGrade = (rawText) => {
         if (tens === undefined) continue;
         const onesWord = words[i + 1];
         if (onesWord && WORD_ONES[onesWord] !== undefined) {
-            return tens + WORD_ONES[onesWord];
+            const accepted = accept(tens + WORD_ONES[onesWord]);
+            if (accepted !== null) return accepted;
         }
         const onesDigit = onesWord && /^\d$/.test(onesWord) ? parseInt(onesWord, 10) : null;
         if (onesDigit !== null && onesDigit >= 0 && onesDigit <= 9) {
-            return tens + onesDigit;
+            const accepted = accept(tens + onesDigit);
+            if (accepted !== null) return accepted;
         }
     }
 
     // 4) Try parseSpokenNumber on the whole cleaned text
-    const spoken = parseSpokenNumber(text);
-    if (spoken !== null && spoken >= 60 && spoken <= 100) return spoken;
+    const spoken = accept(parseSpokenNumber(text));
+    if (spoken !== null) return spoken;
 
     // 5) Fallback: reconstruct two-digit numbers from leftover digits
     const digitsOnly = text.replace(/[^0-9]/g, "");
     if (digitsOnly.length >= 2) {
         for (let len = 3; len >= 2; len--) {
             for (let i = 0; i + len <= digitsOnly.length; i++) {
-                const n = parseInt(digitsOnly.slice(i, i + len), 10);
-                if (n >= 60 && n <= 100) return n;
+                const accepted = accept(parseInt(digitsOnly.slice(i, i + len), 10));
+                if (accepted !== null) return accepted;
             }
         }
     }
@@ -3344,8 +3469,8 @@ const extractGrade = (rawText) => {
     const substMatches = rejoined.match(/\d{2,3}/g);
     if (substMatches) {
         for (const m of substMatches) {
-            const n = parseInt(m, 10);
-            if (n >= 60 && n <= 100) return n;
+            const accepted = accept(parseInt(m, 10));
+            if (accepted !== null) return accepted;
         }
     }
 
@@ -3367,7 +3492,7 @@ const processGroqModalTranscript = (text) => {
     //    "one" as a number)
     for (let i = 0; i < words.length - 1; i++) {
         const pair = `${words[i]} ${words[i + 1]}`;
-        if (tryProcessCommand(words[i + 1], pair, true)) {
+        if (tryProcessCommand(words[i + 1], pair, true, { allowGrade: false })) {
             clearPendingTens();
             clearTranscriptSoon();
             return;
@@ -3423,6 +3548,13 @@ const processGroqModalTranscript = (text) => {
                 clearTranscriptSoon();
                 return;
             }
+        }
+
+        const rawGrade = extractGrade(text, { raw: true });
+        if (rawGrade !== null && !isAllowedGrade(rawGrade)) {
+            warnGradeOutOfRange(rawGrade, "modal");
+            clearTranscriptSoon();
+            return;
         }
     }
 
@@ -3595,7 +3727,7 @@ const isSaveCommand = (word) => {
 
 // Try to process command - returns true if a command was recognized
 // Receives the last word AND last two words for multi-word commands
-const tryProcessCommand = (word, twoWords, isFinal) => {
+const tryProcessCommand = (word, twoWords, isFinal, { allowGrade = true } = {}) => {
     const now = Date.now();
 
     // Check for two-word term/trimester commands (quarter kept as alias)
@@ -3642,12 +3774,15 @@ const tryProcessCommand = (word, twoWords, isFinal) => {
         return true;
     }
 
-    // Check if word is a grade number (60-100)
-    const gradeNumber = parseSpokenNumber(word);
-    if (gradeNumber !== null && gradeNumber >= 60 && gradeNumber <= 100) {
-        applyGradeToCurrentTerm(gradeNumber);
-        lastNavCommand = "";
-        return true;
+    // A single in-range number can still be a grade. Out-of-range numbers
+    // are handled on the full utterance so "eighty five" is not warned as 5.
+    if (allowGrade) {
+        const gradeNumber = parseSpokenNumber(word);
+        if (gradeNumber !== null && isAllowedGrade(gradeNumber)) {
+            applyGradeToCurrentTerm(gradeNumber);
+            lastNavCommand = "";
+            return true;
+        }
     }
 
     if (isNextCommand(word)) {
@@ -3752,15 +3887,18 @@ const parseSpokenNumber = (transcript) => {
     // First, try to find a direct number in the transcript
     const directNumber = transcript.match(/\d+/);
     if (directNumber) {
-        return parseInt(directNumber[0]);
+        return parseInt(directNumber[0], 10);
     }
 
-    // Parse word numbers
+    // Parse word numbers. "zero" must stay 0 so an out-of-range grade
+    // can be warned about instead of looking like silence.
     let result = 0;
+    let sawNumber = false;
     let words = transcript.split(/[\s-]+/);
 
     for (let word of words) {
         if (wordNumbers[word] !== undefined) {
+            sawNumber = true;
             if (word === "hundred") {
                 result = result === 0 ? 100 : result * 100;
             } else {
@@ -3769,7 +3907,7 @@ const parseSpokenNumber = (transcript) => {
         }
     }
 
-    return result > 0 ? result : null;
+    return sawNumber ? result : null;
 };
 
 const focusQuarterInput = (quarter) => {
@@ -3948,6 +4086,7 @@ const processTableVoiceCommand = (transcript, isFinal) => {
 
     // Strict mode: the voice pipeline only accepts two things —
     //   1. A numeric grade (60–100)  → saved to the currently focused row
+    //      Numbers outside that limit warn immediately and are not saved.
     //   2. A student name            → jumps focus to that row
     // A name is ALWAYS honored — even mid-flow — so the teacher can go
     // back to a previously graded student and re-say the correct grade
@@ -3977,11 +4116,19 @@ const processTableVoiceCommand = (transcript, isFinal) => {
             if (ones !== null) {
                 const combined = pendingTens + ones;
                 clearPendingTens();
-                if (combined >= 60 && combined <= 100) {
+                if (isAllowedGrade(combined)) {
                     saveVoiceTableGrade(focusedGradeRow.value, combined);
                     return true;
                 }
+                warnGradeOutOfRange(combined, "table");
+                return true;
             }
+        }
+
+        const rawGrade = extractGrade(transcript, { raw: true });
+        if (rawGrade !== null && !isAllowedGrade(rawGrade)) {
+            warnGradeOutOfRange(rawGrade, "table");
+            return true;
         }
 
         // No grade in this utterance — try treating it as a student name
@@ -4073,6 +4220,11 @@ const announceNextVoiceStudent = async (value, nextRow) => {
 };
 
 const saveVoiceTableGrade = (row, value) => {
+    if (!isAllowedGrade(value)) {
+        warnGradeOutOfRange(value, "table");
+        return;
+    }
+    gradeRangeWarning.value = "";
     if (voiceTableSaving.value || !row || !selectedTermNumber.value) return;
 
     const studentId = row.student?.id;
@@ -4107,9 +4259,14 @@ const saveVoiceTableGrade = (row, value) => {
             saveSucceeded = true;
             toast.success(`${name}: Term ${term} = ${value}`);
         },
-        onError: () => {
-            toast.error("Could not save the grade. Say it again.");
-            tableVoiceStatus.value = "Save failed. Say the grade again.";
+        onError: (errors) => {
+            const message = gradeSaveErrorMessage(
+                errors,
+                "Could not save the grade. Say it again.",
+            );
+            toast.error(message);
+            tableVoiceStatus.value = message;
+            gradeRangeWarning.value = message;
         },
         onFinish: async () => {
             if (!saveSucceeded || !voiceModeEnabled.value) {
@@ -4618,6 +4775,15 @@ const submitGrades = () => {
         return;
     }
 
+    for (const key of ["term_1", "term_2", "term_3"]) {
+        const value = gradeForm.value[key];
+        if (value == null || value === "") continue;
+        if (!isAllowedGrade(value)) {
+            warnGradeOutOfRange(value, "modal");
+            return;
+        }
+    }
+
     isSubmitting.value = true;
 
     // Get student_id and subject_id from selectedGrade
@@ -4647,8 +4813,10 @@ const submitGrades = () => {
                 );
                 closeGradeModal();
             },
-            onError: () => {
-                toast.error("Failed to update grades.");
+            onError: (errors) => {
+                toast.error(
+                    gradeSaveErrorMessage(errors, "Failed to update grades."),
+                );
             },
             onFinish: () => {
                 isSubmitting.value = false;
@@ -6176,6 +6344,15 @@ onUnmounted(() => {
     font-size: 0.82rem;
 }
 
+.table-voice-bar.listening-banner .table-voice-text.grade-range-alert {
+    color: #9f1239;
+    background: #fff1f2;
+    border: 1px solid #fecdd3;
+    border-radius: 4px;
+    padding: 0.35rem 0.55rem;
+    font-weight: 700;
+}
+
 .table-voice-bar.listening-banner .table-voice-transcript {
     background: rgba(255, 255, 255, 0.12);
     border-color: rgba(255, 255, 255, 0.2);
@@ -6644,6 +6821,16 @@ onUnmounted(() => {
     margin: 0 0 0.85rem;
     color: #444;
     font-size: 0.86rem;
+}
+
+.grade-range-warning {
+    margin: 0.75rem 0 0;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid #fecdd3;
+    background: #fff1f2;
+    color: #9f1239;
+    font-size: 0.92rem;
+    font-weight: 700;
 }
 
 .grade-once-inline {

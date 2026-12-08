@@ -1180,12 +1180,28 @@ class DashboardController extends Controller
      */
     public function updateGrade(Request $request, $studentId, $subjectId)
     {
+        $gradeRule = ['nullable', 'numeric', 'min:60', 'max:100'];
+        $gradeMessage = 'Grades must be from 60 to 100.';
+
         $request->validate([
-            'term_1' => 'nullable|numeric|min:60|max:100',
-            'term_2' => 'nullable|numeric|min:60|max:100',
-            'term_3' => 'nullable|numeric|min:60|max:100',
-            'final_grade' => 'nullable|numeric|min:60|max:100',
+            'term_1' => $gradeRule,
+            'term_2' => $gradeRule,
+            'term_3' => $gradeRule,
+            'final_grade' => $gradeRule,
             'section_id' => 'nullable|exists:sections,id',
+        ], [
+            'term_1.min' => $gradeMessage,
+            'term_1.max' => $gradeMessage,
+            'term_1.numeric' => $gradeMessage,
+            'term_2.min' => $gradeMessage,
+            'term_2.max' => $gradeMessage,
+            'term_2.numeric' => $gradeMessage,
+            'term_3.min' => $gradeMessage,
+            'term_3.max' => $gradeMessage,
+            'term_3.numeric' => $gradeMessage,
+            'final_grade.min' => $gradeMessage,
+            'final_grade.max' => $gradeMessage,
+            'final_grade.numeric' => $gradeMessage,
         ]);
 
         $schoolYear = $this->getCurrentSchoolYear();

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Enrollment;
+use App\Models\Grade;
 use App\Models\SchoolSetting;
 use App\Models\Section;
 use App\Models\SectionSubjectTeacher;
@@ -273,6 +274,49 @@ test('teacher dashboard shows the sections assigned to a teachable subject', fun
             ->where('teacherSubjects.0.sections.1.name', 'Section B')
             ->has('teacherSections', 2)
         );
+});
+
+test('grades outside 60 to 100 are rejected and a grade of 100 is saved', function () {
+    $teacher = gradesTeacher();
+    ['math' => $math, 'rosal' => $rosal, 'currentStudent' => $currentStudent] = gradesCatalog();
+
+    $this->actingAs($teacher)
+        ->from('/dashboard/teacher')
+        ->put("/teacher/grades/{$currentStudent->id}/{$math->id}", [
+            'term_1' => 101,
+            'section_id' => $rosal->id,
+        ])
+        ->assertRedirect('/dashboard/teacher')
+        ->assertSessionHasErrors([
+            'term_1' => 'Grades must be from 60 to 100.',
+        ]);
+
+    $this->actingAs($teacher)
+        ->from('/dashboard/teacher')
+        ->put("/teacher/grades/{$currentStudent->id}/{$math->id}", [
+            'term_1' => 59,
+            'section_id' => $rosal->id,
+        ])
+        ->assertRedirect('/dashboard/teacher')
+        ->assertSessionHasErrors([
+            'term_1' => 'Grades must be from 60 to 100.',
+        ]);
+
+    expect(Grade::query()->count())->toBe(0);
+
+    $this->actingAs($teacher)
+        ->from('/dashboard/teacher')
+        ->put("/teacher/grades/{$currentStudent->id}/{$math->id}", [
+            'term_1' => 100,
+            'term_2' => 60,
+            'section_id' => $rosal->id,
+        ])
+        ->assertRedirect('/dashboard/teacher')
+        ->assertSessionHasNoErrors();
+
+    $saved = Grade::query()->first();
+    expect((float) $saved->term_1)->toBe(100.0)
+        ->and((float) $saved->term_2)->toBe(60.0);
 });
 
 test('assigned subjects appear on the teacher dashboard even without enrolled students', function () {
