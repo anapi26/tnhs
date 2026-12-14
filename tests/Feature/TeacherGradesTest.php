@@ -288,7 +288,7 @@ test('grades outside 60 to 100 are rejected and a grade of 100 is saved', functi
         ])
         ->assertRedirect('/dashboard/teacher')
         ->assertSessionHasErrors([
-            'term_1' => 'Grades must be from 60 to 100.',
+            'term_1' => 'Grades must be from 60 to 100. The maximum grade is 100.',
         ]);
 
     $this->actingAs($teacher)
@@ -299,7 +299,7 @@ test('grades outside 60 to 100 are rejected and a grade of 100 is saved', functi
         ])
         ->assertRedirect('/dashboard/teacher')
         ->assertSessionHasErrors([
-            'term_1' => 'Grades must be from 60 to 100.',
+            'term_1' => 'Grades must be from 60 to 100. The maximum grade is 100.',
         ]);
 
     expect(Grade::query()->count())->toBe(0);

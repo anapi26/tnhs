@@ -1181,7 +1181,7 @@ class DashboardController extends Controller
     public function updateGrade(Request $request, $studentId, $subjectId)
     {
         $gradeRule = ['nullable', 'numeric', 'min:60', 'max:100'];
-        $gradeMessage = 'Grades must be from 60 to 100.';
+        $gradeMessage = 'Grades must be from 60 to 100. The maximum grade is 100.';
 
         $request->validate([
             'term_1' => $gradeRule,

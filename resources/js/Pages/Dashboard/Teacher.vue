@@ -3199,7 +3199,7 @@ const gradeRangeWarning = ref("");
 const gradeOutOfRangeMessage = (grade) => {
     const n = Number(grade);
     const shown = Number.isFinite(n) ? String(n) : String(grade);
-    return `${shown} is outside the 60 to 100 limit. Enter a grade from 60 to 100.`;
+    return `${shown} is outside the 60 to 100 limit. The maximum grade is 100.`;
 };
 
 const gradeSaveErrorMessage = (errors, fallback) => {
